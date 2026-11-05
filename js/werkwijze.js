@@ -6,7 +6,7 @@ const VOORBEREIDEN = [
   'Importeer de EDEX in <strong>Isy</strong> en in de <strong>TSO-app</strong> (upload-icoon). Staan er leerlingen onder <em>Niet meer in EDEX</em>? Markeer ze als uitgestroomd en haal ze ook uit de betaalgroep in Isy.',
   'Vergelijk de namenlijst van <strong>groep 1</strong> in ParnasSys met die in Isy en de TSO-app. Kinderen die nog geen 4 zijn en handmatig in Isy staan, horen <strong>niet</strong> in de betaalgroep.',
   'Vul op het Overzicht de <strong>TSO-dagen</strong> van deze maand in (↓-knop boven de maand).',
-  'Maak het rapport <strong>Overzichten → Deelnemers TSO</strong> voor deze maand. Haal de niet-deelnemers (leergeld, regeling, uitgesloten) uit de betaalgroep in Isy en voeg de leerlingen onder <em>Actie nodig</em> weer toe.',
+  'Maak het rapport <strong>Overzichten → Deelnemers TSO</strong> voor deze maand. Haal de niet-deelnemers (leergeld, bewindvoerder, regeling, uitgesloten) uit de betaalgroep in Isy en voeg de leerlingen onder <em>Actie nodig</em> weer toe.',
   'Voeg kinderen die deze maand <strong>instromen</strong> toe aan de betaalgroep in Isy (TSO groep 1 of TSO groep 2-8).',
   'Controleer of het <strong>aantal boven de maandkolom</strong> gelijk is aan het aantal leerlingen in de TSO-betaalgroep in Isy.',
   'Zet het <strong>betaalverzoek</strong> uit. Met de envelop boven de maandkolom kopieer je de tekst voor Isy.',

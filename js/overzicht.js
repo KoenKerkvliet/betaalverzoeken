@@ -16,7 +16,7 @@ import {
   getOpenstaand,
   getNotitieLeerlingen,
 } from './data.js';
-import { parseBedrag, normaliseer } from './util.js';
+import { parseBedrag, normaliseer, BETALERS, viaLeergeld } from './util.js';
 import { decryptText, isUnlocked } from './crypto.js';
 import { getHuidigSchooljaar } from './state.js';
 
@@ -224,7 +224,7 @@ function leergeldRijenHtml(leerlingen, groepNaam, groepJaarTotaal, groepVolgorde
         : sortering.richting * opNaam(x, y)
     );
   if (!gekoppeld.length) {
-    return `<tr><td colspan="4" class="muted" style="padding:12px">Nog geen leerlingen gekoppeld. Zoek hierboven een leerling om te koppelen.</td></tr>`;
+    return `<tr><td colspan="5" class="muted" style="padding:12px">Nog geen leerlingen gekoppeld. Zoek hierboven een leerling om te koppelen.</td></tr>`;
   }
   return gekoppeld
     .map((l) => {
@@ -233,6 +233,9 @@ function leergeldRijenHtml(leerlingen, groepNaam, groepJaarTotaal, groepVolgorde
       <tr data-id="${l.id}">
         <td>${escapeHtml(pseudoniem(l.voornaam, l.achternaam))}</td>
         <td>${escapeHtml(groepNaam.get(l.groep_id) || '')}</td>
+        <td><select class="betaler-select" data-id="${l.id}" aria-label="Betaler">${BETALERS.map(
+          (b) => `<option value="${b.waarde}"${(l.betaler || 'leergeld') === b.waarde ? ' selected' : ''}>${b.label}</option>`
+        ).join('')}</select></td>
         <td class="leergeld-bedrag">€ <input type="number" min="0" step="0.01"
               class="leergeld-bedrag-input" data-id="${l.id}" value="${bedrag.toFixed(2)}" /></td>
         <td><button class="mini-x" data-ontkoppel="${l.id}" title="Ontkoppelen">✕</button></td>
@@ -329,6 +332,7 @@ export async function renderOverzicht(root) {
         groep_id: r.groep_id,
         leergeld: r.leergeld,
         leergeld_bedrag: r.leergeld_bedrag,
+        betaler: r.betaler,
       });
     }
   }
@@ -538,14 +542,16 @@ export async function renderOverzicht(root) {
     <section class="kaart breed-sectie leergeld-sectie">
       <div role="button" tabindex="0" class="sectie-kop${leergeldIngeklapt() ? ' dicht' : ''}" id="leergeld-kop">
         <span class="sectie-kop-titel">
-          <h2>Leergeld (${leerlingRijen.filter((r) => r.leergeld).length})</h2>
+          <h2 title="${leerlingRijen.filter(viaLeergeld).length} via Leergeld, ${
+            leerlingRijen.filter((r) => r.leergeld && !viaLeergeld(r)).length
+          } via bewindvoerder">Leergeld &amp; bewindvoerder (${leerlingRijen.filter((r) => r.leergeld).length})</h2>
           <button type="button" class="sectie-instellingen" id="leergeld-instellingen"
                   title="Instellingen" aria-label="Leergeld-instellingen">⚙︎</button>
         </span>
         <span class="chevron">▾</span>
       </div>
       <div class="sectie-body" id="leergeld-inhoud"${leergeldIngeklapt() ? ' hidden' : ''}>
-        <p class="muted">Leerlingen waarvan Stichting Leergeld de kosten vergoedt. Zij doen niet mee met de maandelijkse betalingen en staan op de groepspagina zacht oranje gemarkeerd.</p>
+        <p class="muted">Leerlingen waarvan de ouders niet zelf betalen: Stichting Leergeld of een bewindvoerder vergoedt de kosten. Kies per leerling wie betaalt. Zij doen niet mee met de maandelijkse betalingen en staan op de groepspagina zacht oranje gemarkeerd.</p>
 
         <div class="leergeld-zoek">
           <input type="text" id="leergeld-zoek" placeholder="Zoek een leerling om te koppelen…" autocomplete="off" />
@@ -557,7 +563,7 @@ export async function renderOverzicht(root) {
             'groep',
             'Groep',
             leergeldSortering
-          )}<th>Bedrag</th><th></th></tr></thead>
+          )}<th>Betaler</th><th>Bedrag</th><th></th></tr></thead>
           <tbody id="leergeld-body">${leergeldRijenHtml(
             alleLeerlingen,
             groepNaam,
@@ -991,9 +997,7 @@ export async function renderOverzicht(root) {
       const vorigeGroepen = await getGroepen(vorig.id);
       const vorigeNaam = new Map(vorigeGroepen.map((g) => [g.id, g.naam]));
       const vorigeVolgorde = new Map(vorigeGroepen.map((g) => [g.id, g.volgorde]));
-      const vorigeRijen = (await getLeerlingen(vorigeGroepen.map((g) => g.id))).filter(
-        (r) => r.leergeld
-      );
+      const vorigeRijen = (await getLeerlingen(vorigeGroepen.map((g) => g.id))).filter(viaLeergeld);
 
       // Koppelen in stappen, van streng naar los. De namen komen per jaar uit
       // een aparte import, dus tussenvoegsels, roepnaam vs. voornamen of een
@@ -1049,7 +1053,7 @@ export async function renderOverzicht(root) {
           nuVolgorde: dezeKeer ? groepVolgorde.get(dezeKeer.groep_id) ?? 99 : 99,
           opSchool: !!dezeKeer,
         };
-        (dezeKeer?.leergeld ? nogSteeds : nietMeer).push(item);
+        (dezeKeer && viaLeergeld(dezeKeer) ? nogSteeds : nietMeer).push(item);
       }
       const opVolgorde = (k) => (x, y) => x[k] - y[k] || x.naam.localeCompare(y.naam, 'nl');
       nogSteeds.sort(opVolgorde('nuVolgorde'));
@@ -1137,7 +1141,7 @@ export async function renderOverzicht(root) {
     if (!btn) return;
     const l = alleLeerlingen.find((x) => x.id === btn.dataset.koppel);
     const startbedrag = l ? groepJaarTotaal(l.groep_id) : 0;
-    await setLeergeld(btn.dataset.koppel, { leergeld: true, leergeld_bedrag: startbedrag });
+    await setLeergeld(btn.dataset.koppel, { leergeld: true, leergeld_bedrag: startbedrag, betaler: 'leergeld' });
     await renderOverzicht(root);
   });
 
@@ -1159,7 +1163,7 @@ export async function renderOverzicht(root) {
     leergeldKoppen.innerHTML =
       leergeldKopHtml('naam', 'Naam', leergeldSortering) +
       leergeldKopHtml('groep', 'Groep', leergeldSortering) +
-      '<th>Bedrag</th><th></th>';
+      '<th>Betaler</th><th>Bedrag</th><th></th>';
     leergeldBody.innerHTML = leergeldRijenHtml(
       alleLeerlingen,
       groepNaam,
@@ -1172,8 +1176,20 @@ export async function renderOverzicht(root) {
   leergeldBody.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-ontkoppel]');
     if (!btn) return;
-    await setLeergeld(btn.dataset.ontkoppel, { leergeld: false });
+    await setLeergeld(btn.dataset.ontkoppel, { leergeld: false, betaler: 'leergeld' });
     await renderOverzicht(root);
+  });
+
+  // Betaler wijzigen (Leergeld of bewindvoerder).
+  leergeldBody.addEventListener('change', async (e) => {
+    const sel = e.target.closest('.betaler-select');
+    if (!sel) return;
+    try {
+      await setLeergeld(sel.dataset.id, { betaler: sel.value });
+      await renderOverzicht(root);
+    } catch (err) {
+      console.error(err);
+    }
   });
 
   // Bedrag handmatig aanpassen (opslaan bij wijzigen/verlaten van het veld).

@@ -74,3 +74,16 @@ export function parseBedrag(s) {
   const n = Number(t);
   return isNaN(n) ? 0 : Math.max(0, n);
 }
+
+// Wie betaalt voor een leerling buiten het betaalverzoek om (leergeld = true).
+export const BETALERS = [
+  { waarde: 'leergeld', label: 'Leergeld' },
+  { waarde: 'bewindvoerder', label: 'Bewindvoerder' },
+];
+export function betalerLabel(l) {
+  return BETALERS.find((b) => b.waarde === l.betaler)?.label || 'Leergeld';
+}
+// Echt via Stichting Leergeld (dus geen bewindvoerder).
+export function viaLeergeld(l) {
+  return !!l.leergeld && (l.betaler || 'leergeld') === 'leergeld';
+}

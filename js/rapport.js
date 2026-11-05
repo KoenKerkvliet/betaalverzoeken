@@ -16,7 +16,7 @@ import { decryptText, isUnlocked } from './crypto.js';
 import { getHuidigSchooljaar } from './state.js';
 import { MAANDEN } from './config.js';
 import { euro } from './supabaseClient.js';
-import { escapeAttr, decryptRegelingen } from './util.js';
+import { escapeAttr, decryptRegelingen, betalerLabel } from './util.js';
 
 // --- Gedeelde PDF-helpers -------------------------------------------------
 
@@ -62,7 +62,7 @@ function volledigeNaam(v, a) {
 // Verwacht l.regelingenPlain (ontsleutelde opmerkingen).
 function uitsluitReden(l, M) {
   const redenen = [];
-  if (l.leergeld) redenen.push('Leergeld');
+  if (l.leergeld) redenen.push(betalerLabel(l));
   if (l.instroom_maand && M < l.instroom_maand) redenen.push('Nog niet ingestroomd');
   if (l.uitstroom_maand && M >= l.uitstroom_maand) redenen.push('Uitgestroomd');
   const reg = l.regelingenPlain || {};
@@ -93,7 +93,7 @@ export async function openDeelnemersRapport() {
         <h2>Deelnemers TSO</h2>
         <button type="button" class="modal-x" aria-label="Sluiten">✕</button>
       </div>
-      <p class="muted" style="margin-top:0">Genereer een PDF met de leerlingen die volgens het systeem <strong>niet</strong> meedoen aan de TSO (leergeld, nog niet ingestroomd, regeling of uitgesloten) — je uitsluitlijst voor het betaalverzoek.</p>
+      <p class="muted" style="margin-top:0">Genereer een PDF met de leerlingen die volgens het systeem <strong>niet</strong> meedoen aan de TSO (leergeld of bewindvoerder, nog niet ingestroomd, regeling of uitgesloten) — je uitsluitlijst voor het betaalverzoek.</p>
 
       <div class="rapport-body">
         <div class="rapport-kol">
@@ -361,6 +361,7 @@ export async function backupExcel() {
         achternaam: a,
         leergeld: r.leergeld,
         leergeld_bedrag: r.leergeld_bedrag,
+        betaler: r.betaler,
         instroom: r.instroom_maand,
         uitstroom: r.uitstroom_maand,
         uitgesloten: r.uitgesloten_maanden || [],
@@ -403,6 +404,7 @@ export async function backupExcel() {
       Voornaam: l.voornaam,
       Achternaam: l.achternaam,
       Leergeld: l.leergeld ? 'ja' : '',
+      Betaler: l.leergeld ? betalerLabel(l) : '',
       'Leergeld bedrag': l.leergeld_bedrag != null ? Number(l.leergeld_bedrag) : '',
       'Instroom vanaf': l.instroom ? MAANDEN[l.instroom - 1] : '',
       'Uitgestroomd vanaf': l.uitstroom ? MAANDEN[l.uitstroom - 1] : '',

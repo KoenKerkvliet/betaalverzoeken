@@ -19,7 +19,13 @@ import {
 } from './data.js';
 import { encryptText, decryptText, isUnlocked } from './crypto.js';
 import { getHuidigSchooljaar } from './state.js';
-import { parseBedrag, huidigeSchoolMaand, decryptRegelingen, encryptRegelingen } from './util.js';
+import {
+  parseBedrag,
+  huidigeSchoolMaand,
+  decryptRegelingen,
+  encryptRegelingen,
+  betalerLabel,
+} from './util.js';
 
 // Staat de bulk-selectiemodus aan? Module-scope zodat hij een her-render van
 // de groepspagina (na een bulk-actie) overleeft.
@@ -88,6 +94,7 @@ export async function renderGroep(root, id) {
   for (const r of rijenData) {
     const extra = {
       leergeld: r.leergeld,
+      betaler: r.betaler,
       instroom_maand: r.instroom_maand,
       uitstroom_maand: r.uitstroom_maand,
       uitgesloten_maanden: r.uitgesloten_maanden || [],
@@ -180,7 +187,7 @@ export async function renderGroep(root, id) {
           <div class="leerling-cel">
             <button type="button" class="leerling-knop" data-leerling="${l.id}">
               <span class="ll-naam">${pseudoniem(l.voornaam, l.achternaam)}</span>${
-        l.leergeld ? ' <span class="leergeld-badge">Leergeld</span>' : ''
+        l.leergeld ? ` <span class="leergeld-badge">${betalerLabel(l)}</span>` : ''
       }${uitstroomBadge(l)}
             </button>
             <button class="mini-x" data-del="${l.id}" title="Leerling verwijderen">✕</button>
@@ -370,7 +377,7 @@ export async function renderGroep(root, id) {
     return `
       <label class="menu-uitgesloten" title="${
         l.leergeld
-          ? 'Automatisch: leerling zit in Leergeld'
+          ? `Automatisch: betaald via ${betalerLabel(l).toLowerCase()}`
           : 'Sluit deze leerling uit voor de huidige maand'
       }">
         <span>Uitgesloten <span class="muted">(${MAANDEN[huidigMaand - 1]})</span></span>

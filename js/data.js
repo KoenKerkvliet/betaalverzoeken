@@ -172,7 +172,7 @@ export async function getLeerlingen(groep) {
   return data ?? [];
 }
 
-// velden mag { leergeld, leergeld_bedrag } bevatten (één of beide).
+// velden mag { leergeld, leergeld_bedrag, betaler } bevatten (één of meer).
 export async function setLeergeld(id, velden) {
   const { error } = await supabase.from('leerlingen').update(velden).eq('id', id);
   if (error) throw error;

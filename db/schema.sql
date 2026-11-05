@@ -61,6 +61,8 @@ create table if not exists public.leerlingen (
   iv         text not null,   -- unieke IV per leerling (base64)
   leergeld        boolean not null default false, -- vergoed door Stichting Leergeld
   leergeld_bedrag numeric(8,2),                    -- handmatig in te vullen bedrag
+  betaler         text not null default 'leergeld' -- wie betaalt (alleen als leergeld = true)
+                  check (betaler in ('leergeld', 'bewindvoerder')),
   instroom_maand  smallint check (instroom_maand between 1 and 10), -- meedoen vanaf
   uitstroom_maand smallint check (uitstroom_maand between 1 and 10), -- niet meer op school vanaf
   uitgesloten_maanden smallint[] not null default '{}',            -- maanden die niet meetellen
@@ -276,7 +278,7 @@ stable
 set search_path = ''
 as $$
   with ll as (
-    select l.id, l.leergeld
+    select l.id, (l.leergeld and l.betaler = 'leergeld') as leergeld
     from public.leerlingen l
     join public.groepen g on g.id = l.groep_id
     where g.schooljaar_id = p_schooljaar_id

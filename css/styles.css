@@ -598,7 +598,7 @@ body {
 }
 
 /* Leergeld-sectie op het overzicht */
-.leergeld-sectie { margin-top: 24px; max-width: 560px; }
+.leergeld-sectie { margin-top: 24px; max-width: 680px; }
 .leergeld-zoek { position: relative; max-width: 360px; margin: 6px 0 16px; }
 .leergeld-zoek input {
   width: 100%;
@@ -706,6 +706,15 @@ body {
   text-align: right;
 }
 .leergeld-bedrag-input:focus { outline: 2px solid var(--paars-licht); border-color: var(--paars); }
+.betaler-select {
+  padding: 4px 6px;
+  border: 1px solid var(--rand);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 14px;
+  background: #fff;
+}
+.betaler-select:focus { outline: 2px solid var(--paars-licht); border-color: var(--paars); }
 
 /* Groepspagina: bedrag-matrix */
 .bedrag-cel {
