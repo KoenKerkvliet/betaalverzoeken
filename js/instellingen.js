@@ -5,6 +5,9 @@ import {
   saveDagprijsSchooljaar,
   renameGroep,
   deleteGroep,
+  getVrijeDagen,
+  addVrijeDag,
+  deleteVrijeDag,
 } from './data.js';
 import { getHuidigSchooljaar } from './state.js';
 import { escapeAttr } from './util.js';
@@ -23,6 +26,12 @@ export async function renderInstellingen(root) {
 
   const groepen = await getGroepen(schooljaar.id);
   const { betaalverzoek_tekst: betaalverzoekTekst } = await getInstellingen();
+
+  // Vrije dagen die (deels) in dit schooljaar vallen (1 aug t/m 31 jul).
+  const startJaar = Number(String(schooljaar.naam).match(/(\d{4})/)?.[1]);
+  const jaarVan = startJaar ? `${startJaar}-08-01` : '0000-01-01';
+  const jaarTot = startJaar ? `${startJaar + 1}-07-31` : '9999-12-31';
+  const vrijeDagen = (await getVrijeDagen()).filter((d) => d.tot >= jaarVan && d.van <= jaarTot);
 
   root.innerHTML = `
     <header class="page-head">
@@ -56,6 +65,24 @@ export async function renderInstellingen(root) {
           <button type="submit" class="btn btn-primary">Opslaan</button>
           <span id="tekst-status" class="save-status"></span>
         </div>
+      </form>
+    </section>
+
+    <section class="kaart">
+      <h2>Vrije dagen <span class="muted">· ${vrijeDagen.length}</span></h2>
+      <p class="muted">Vakanties, studiedagen en vrije middagen in schooljaar ${schooljaar.naam}: dagen zonder TSO.
+        De EDEX-import gebruikt dit om te bepalen of een kind vanaf de eerste TSO-dag van een maand op school zit;
+        dan betaalt het die maand mee. Begint het later in de maand, dan is die maand gratis.
+        Weekenden tellen nooit mee en voor groep 1 ook de vrijdag niet.</p>
+      <ul class="groep-lijst" id="vrije-dagen-lijst">
+        ${vrijeDagen.map(vrijeDagRij).join('') || '<li class="muted">Nog geen vrije dagen voor dit schooljaar.</li>'}
+      </ul>
+      <form id="vrij-form" class="inline-form">
+        <label>Van <input type="date" id="vrij-van" required /></label>
+        <label>Tot en met <input type="date" id="vrij-tot" /></label>
+        <label>Omschrijving <input type="text" id="vrij-oms" placeholder="bijv. Studiedag" /></label>
+        <button type="submit" class="btn btn-primary">Toevoegen</button>
+        <span id="vrij-status" class="save-status"></span>
       </form>
     </section>
 
@@ -110,6 +137,42 @@ export async function renderInstellingen(root) {
       tekstStatus.textContent = 'Opslaan mislukt';
       tekstStatus.classList.add('zichtbaar', 'fout');
     }
+  });
+
+  // --- Vrije dagen --------------------------------------------------------
+  const vrijStatus = root.querySelector('#vrij-status');
+  root.querySelector('#vrij-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const van = root.querySelector('#vrij-van').value;
+    const tot = root.querySelector('#vrij-tot').value || van;
+    const oms = root.querySelector('#vrij-oms').value.trim();
+    if (!van) return;
+    if (tot < van) {
+      vrijStatus.textContent = '"Tot en met" ligt vóór "Van"';
+      vrijStatus.classList.add('zichtbaar', 'fout');
+      return;
+    }
+    try {
+      await addVrijeDag(van, tot, oms);
+      await renderInstellingen(root);
+    } catch (err) {
+      console.error(err);
+      vrijStatus.textContent = 'Opslaan mislukt';
+      vrijStatus.classList.add('zichtbaar', 'fout');
+    }
+  });
+
+  root.querySelectorAll('[data-vrij-delete]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const li = btn.closest('li');
+      if (!window.confirm(`"${li.querySelector('.groep-naam').textContent}" verwijderen?`)) return;
+      try {
+        await deleteVrijeDag(li.dataset.id);
+        await renderInstellingen(root);
+      } catch (err) {
+        console.error(err);
+      }
+    });
   });
 
   // --- Groep hernoemen / verwijderen -------------------------------------
@@ -233,6 +296,26 @@ async function bouwMfaSectie(container) {
       }
     });
   });
+}
+
+function datumNl(iso) {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString('nl-NL', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function vrijeDagRij(d) {
+  const periode = d.van === d.tot ? datumNl(d.van) : `${datumNl(d.van)} t/m ${datumNl(d.tot)}`;
+  return `
+    <li data-id="${d.id}">
+      <span class="groep-naam">${escapeAttr(periode)}${d.omschrijving ? ` · ${escapeAttr(d.omschrijving)}` : ''}</span>
+      <span class="groep-acties">
+        <button class="btn btn-ghost btn-danger" data-vrij-delete title="Verwijderen">Verwijderen</button>
+      </span>
+    </li>`;
 }
 
 function groepRij(g) {

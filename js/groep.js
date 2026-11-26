@@ -328,14 +328,16 @@ export async function renderGroep(root, id) {
   }
 
   function menuHtml(l) {
+    // "Vanaf begin" wordt als 1 (Aug/sept) opgeslagen, niet als leeg: een lege
+    // instroommaand vult de EDEX-import zelf in, een bewuste keuze niet.
     const instroomOpties = [
-      `<label class="menu-optie"><input type="radio" name="instroom-${l.id}" value=""${
-        !l.instroom_maand ? ' checked' : ''
+      `<label class="menu-optie"><input type="radio" name="instroom-${l.id}" value="1"${
+        !l.instroom_maand || l.instroom_maand === 1 ? ' checked' : ''
       }> Vanaf begin</label>`,
-      ...MAANDEN.map(
+      ...MAANDEN.slice(1).map(
         (m, i) =>
-          `<label class="menu-optie"><input type="radio" name="instroom-${l.id}" value="${i + 1}"${
-            l.instroom_maand === i + 1 ? ' checked' : ''
+          `<label class="menu-optie"><input type="radio" name="instroom-${l.id}" value="${i + 2}"${
+            l.instroom_maand === i + 2 ? ' checked' : ''
           }> ${m}</label>`
       ),
     ].join('');

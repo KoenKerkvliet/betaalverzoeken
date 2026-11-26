@@ -347,6 +347,24 @@ export async function getOvergemaaktOpmerkingen() {
   return [...set].sort((a, b) => a.localeCompare(b, 'nl'));
 }
 
+// --- Vrije dagen (vakantierooster) ----------------------------------------
+
+export async function getVrijeDagen() {
+  const { data, error } = await supabase.from('vrije_dagen').select('*').order('van');
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function addVrijeDag(van, tot, omschrijving) {
+  const { error } = await supabase.from('vrije_dagen').insert({ van, tot, omschrijving: omschrijving || '' });
+  if (error) throw error;
+}
+
+export async function deleteVrijeDag(id) {
+  const { error } = await supabase.from('vrije_dagen').delete().eq('id', id);
+  if (error) throw error;
+}
+
 export async function insertLeerlingen(rows) {
   if (!rows.length) return;
   const { error } = await supabase.from('leerlingen').insert(rows);

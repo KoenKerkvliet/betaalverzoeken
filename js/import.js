@@ -18,6 +18,7 @@ import {
   upsertBetalingen,
   getBetalingenVoorMaanden,
   getTsoDagen,
+  getVrijeDagen,
 } from './data.js';
 import { encryptText, decryptText, isUnlocked } from './crypto.js';
 import { getHuidigSchooljaar } from './state.js';
@@ -28,25 +29,57 @@ import { huidigeSchoolMaand } from './util.js';
 // Kalendermaand -> schoolmaand (1 = Aug/sept … 10 = Juni/juli).
 const SCHOOLMAAND = { 8: 1, 9: 1, 10: 2, 11: 3, 12: 4, 1: 5, 2: 6, 3: 7, 4: 8, 5: 9, 6: 10, 7: 10 };
 
-// Schoolafspraak: de maand waarin een kind instroomt is gratis. Geldt voor alle
-// groepen, maar alleen als de instroomdatum in het schooljaar van het bestand
-// valt (1 augustus t/m 31 juli; het jaartal wordt uit de naam gehaald, dus
-// "2026-2027 test" telt als 2026-2027). Geeft { instroom_maand } terug, of {}
-// als de regel niet geldt. Instroom in juni/juli: dat jaar niets betalen.
-export function instroomRegel(datum, schooljaar) {
+// Eerste en laatste kalenderdag van een schoolmaand (1 = Aug/sept … 10 = Juni/juli).
+function schoolmaandPeriode(maand, start) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const laatsteDag = (j, m) => new Date(Date.UTC(j, m, 0)).getUTCDate();
+  if (maand === 1) return [`${start}-08-01`, `${start}-09-30`];
+  if (maand === 10) return [`${start + 1}-06-01`, `${start + 1}-07-31`];
+  const kal = maand <= 4 ? maand + 8 : maand - 4; // 2..4 = okt..dec, 5..9 = jan..mei
+  const jaar = maand <= 4 ? start : start + 1;
+  return [`${jaar}-${pad(kal)}-01`, `${jaar}-${pad(kal)}-${laatsteDag(jaar, kal)}`];
+}
+
+// Eerste dag met TSO in een schoolmaand: geen weekend, geen vrije dag uit het
+// vakantierooster en voor groep 1 geen vrijdag. null als die er niet is.
+export function eersteTsoDag(maand, start, groep1, vrijeDagen = []) {
+  const [van, tot] = schoolmaandPeriode(maand, start);
+  for (let t = Date.parse(`${van}T00:00:00Z`); ; t += 86400000) {
+    const dag = new Date(t);
+    const iso = dag.toISOString().slice(0, 10);
+    if (iso > tot) return null;
+    const wd = dag.getUTCDay(); // 0 = zondag … 6 = zaterdag
+    if (wd === 0 || wd === 6 || (groep1 && wd === 5)) continue;
+    if (vrijeDagen.some((v) => iso >= v.van && iso <= v.tot)) continue;
+    return iso;
+  }
+}
+
+// Schoolafspraak: wie in de loop van een maand instroomt, betaalt die maand
+// niet. Wie op of vóór de eerste TSO-dag van de maand start (bijv. de eerste
+// schooldag na een vakantie of na een weekend), doet de hele maand mee en
+// betaalt wel. Geldt voor alle groepen, alleen als de instroomdatum in het
+// schooljaar van het bestand valt (1 aug t/m 31 jul; het jaartal komt uit de
+// naam, dus "2026-2027 test" telt als 2026-2027).
+// Geeft { instroom_maand[, uitgesloten_maand] } terug, of {} als de regel niet
+// geldt. Instroom halverwege juni/juli: dat schooljaar niets betalen.
+export function instroomRegel(datum, schooljaar, jaargroep, vrijeDagen = []) {
   const d = String(datum || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
   const j = String(schooljaar || '').match(/(\d{4})/);
   if (!d || !j) return {};
   const start = Number(j[1]);
-  if (datum.slice(0, 10) < `${start}-08-01` || datum.slice(0, 10) > `${start + 1}-07-31`) return {};
+  const iso = d[0];
+  if (iso < `${start}-08-01` || iso > `${start + 1}-07-31`) return {};
   const maand = SCHOOLMAAND[Number(d[2])];
   if (!maand) return {};
+  const eerste = eersteTsoDag(maand, start, String(jaargroep).trim() === '1', vrijeDagen);
+  if (!eerste || iso <= eerste) return { instroom_maand: maand };
   if (maand === 10) return { instroom_maand: 10, uitgesloten_maand: 10 };
   return { instroom_maand: maand + 1 };
 }
 
 // Leest en parset een EDEX-XML-string.
-export function parseEdex(xmlTekst) {
+export function parseEdex(xmlTekst, vrijeDagen = []) {
   const doc = new DOMParser().parseFromString(xmlTekst, 'application/xml');
 
   if (doc.querySelector('parsererror')) {
@@ -93,15 +126,22 @@ export function parseEdex(xmlTekst) {
     // De instroomdatum wordt alleen hier gelezen en omgezet naar een
     // maandnummer; de datum zelf verlaat de browser niet.
     const instroomdatum = l.querySelector(':scope > instroomdatum')?.textContent?.trim() || '';
-    const instroom = instroomRegel(instroomdatum, schooljaar);
+    const jaargroep = l.querySelector(':scope > jaargroep')?.textContent?.trim() || '';
+    const instroom = instroomRegel(instroomdatum, schooljaar, jaargroep, vrijeDagen);
 
     if (voornaam || achternaam) {
       leerlingen.push({ voornaam, achternaam, groep, ...instroom });
     }
   });
 
+  const startJaar = Number(schooljaar.match(/(\d{4})/)?.[1]);
+  const roosterOntbreekt =
+    !!startJaar &&
+    !vrijeDagen.some((v) => v.tot >= `${startJaar}-08-01` && v.van <= `${startJaar + 1}-07-31`);
+
   return {
     schooljaar,
+    roosterOntbreekt,
     groepen: [...groepNaam.values()], // in bestandsvolgorde
     leerlingen,
   };
@@ -166,7 +206,13 @@ export async function renderImport(root, onKlaar) {
       return;
     }
 
-    const parse = parseEdex(tekst);
+    let vrijeDagen = [];
+    try {
+      vrijeDagen = await getVrijeDagen();
+    } catch (e) {
+      console.error(e);
+    }
+    const parse = parseEdex(tekst, vrijeDagen);
     if (parse.fout) {
       status.className = 'msg error';
       status.textContent = parse.fout;
@@ -227,6 +273,11 @@ function toonResultaat(root, parse, onKlaar) {
       <p class="muted" style="margin-top:0">Controleer de gegevens en sla ze daarna versleuteld op onder schooljaar <strong>${escapeHtml(
         parse.schooljaar
       )}</strong>. Bestaande groepen/leerlingen worden niet dubbel toegevoegd.</p>
+      ${
+        parse.roosterOntbreekt
+          ? `<p class="msg error">Er staan nog geen vrije dagen voor dit schooljaar in <a href="#/instellingen">Instellingen</a>. De instroommaand wordt nu alleen op weekenden berekend; vul eerst het vakantierooster in voor een juiste "Betaalt vanaf".</p>`
+          : ''
+      }
       <button class="btn btn-primary" id="opslaan-btn">Versleuteld opslaan in portaal</button>
       <p id="opslaan-status" class="msg"></p>
     </div>
@@ -478,7 +529,7 @@ function toonOntbrekend(status, lijst, naarOverzicht) {
 
 // Tekst voor de importpreview: vanaf welke maand de leerling betaalt.
 function betaaltVanaf(l) {
-  if (!l.instroom_maand) return '<span class="muted">begin schooljaar</span>';
+  if (!l.instroom_maand || l.instroom_maand === 1) return '<span class="muted">begin schooljaar</span>';
   if (l.uitgesloten_maand) return 'dit schooljaar niet (instroom juni/juli)';
   return escapeHtml(MAANDEN[l.instroom_maand - 1]);
 }

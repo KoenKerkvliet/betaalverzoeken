@@ -95,6 +95,19 @@ create table if not exists public.overgemaakt (
 create index if not exists overgemaakt_schooljaar_maand_idx
   on public.overgemaakt(schooljaar_id, maand);
 
+-- --- Vrije dagen (vakantierooster; geen TSO) ------------------------------
+-- Vakanties, studiedagen en vrije middagen. Bepaalt de eerste TSO-dag van een
+-- maand voor de instroomregel bij de EDEX-import. Geen persoonsgegevens.
+create table if not exists public.vrije_dagen (
+  id           uuid primary key default gen_random_uuid(),
+  van          date not null,
+  tot          date not null,
+  omschrijving text not null default '',
+  created_at   timestamptz not null default now(),
+  constraint vrije_dagen_volgorde check (tot >= van)
+);
+create index if not exists vrije_dagen_van_idx on public.vrije_dagen(van);
+
 -- --- Notities (logboek per leerling; actie versleuteld) -------------------
 create table if not exists public.notities (
   id          uuid primary key default gen_random_uuid(),
@@ -145,6 +158,7 @@ alter table public.leerlingen   enable row level security;
 alter table public.betalingen   enable row level security;
 alter table public.overgemaakt  enable row level security;
 alter table public.notities     enable row level security;
+alter table public.vrije_dagen  enable row level security;
 
 do $$
 begin
@@ -186,6 +200,11 @@ begin
   -- notities
   if not exists (select 1 from pg_policies where tablename = 'notities' and policyname = 'ingelogd_alles') then
     create policy ingelogd_alles on public.notities
+      for all to authenticated using ((select intern.mfa_ok())) with check ((select intern.mfa_ok()));
+  end if;
+  -- vrije_dagen
+  if not exists (select 1 from pg_policies where tablename = 'vrije_dagen' and policyname = 'ingelogd_alles') then
+    create policy ingelogd_alles on public.vrije_dagen
       for all to authenticated using ((select intern.mfa_ok())) with check ((select intern.mfa_ok()));
   end if;
 end $$;
