@@ -1,7 +1,8 @@
 // EDEX-import — VOLLEDIG in de browser.
 //
 // Privacy: het XML-bestand wordt hier lokaal ingelezen en geparsed. Alleen
-// schooljaar, voornaam, achternaam en groep worden eruit gehaald. Leerkrachten
+// schooljaar, voornaam, achternaam, groep en instroomdatum worden eruit gehaald;
+// van de instroomdatum wordt alleen een maandnummer (1-10) opgeslagen. Leerkrachten
 // en alle overige velden worden genegeerd en verlaten de browser niet. Bij
 // opslaan wordt de naam client-side versleuteld; Supabase ziet alleen ciphertext.
 
@@ -23,6 +24,26 @@ import { getHuidigSchooljaar } from './state.js';
 import { euro } from './supabaseClient.js';
 import { MAANDEN } from './config.js';
 import { huidigeSchoolMaand } from './util.js';
+
+// Kalendermaand -> schoolmaand (1 = Aug/sept … 10 = Juni/juli).
+const SCHOOLMAAND = { 8: 1, 9: 1, 10: 2, 11: 3, 12: 4, 1: 5, 2: 6, 3: 7, 4: 8, 5: 9, 6: 10, 7: 10 };
+
+// Schoolafspraak: de maand waarin een kind instroomt is gratis. Geldt voor alle
+// groepen, maar alleen als de instroomdatum in het schooljaar van het bestand
+// valt (1 augustus t/m 31 juli; het jaartal wordt uit de naam gehaald, dus
+// "2026-2027 test" telt als 2026-2027). Geeft { instroom_maand } terug, of {}
+// als de regel niet geldt. Instroom in juni/juli: dat jaar niets betalen.
+export function instroomRegel(datum, schooljaar) {
+  const d = String(datum || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const j = String(schooljaar || '').match(/(\d{4})/);
+  if (!d || !j) return {};
+  const start = Number(j[1]);
+  if (datum.slice(0, 10) < `${start}-08-01` || datum.slice(0, 10) > `${start + 1}-07-31`) return {};
+  const maand = SCHOOLMAAND[Number(d[2])];
+  if (!maand) return {};
+  if (maand === 10) return { instroom_maand: 10, uitgesloten_maand: 10 };
+  return { instroom_maand: maand + 1 };
+}
 
 // Leest en parset een EDEX-XML-string.
 export function parseEdex(xmlTekst) {
@@ -69,8 +90,13 @@ export function parseEdex(xmlTekst) {
     const groepRef = l.querySelector('groep')?.getAttribute('key') || '';
     const groep = groepNaam.get(groepRef) || '(onbekende groep)';
 
+    // De instroomdatum wordt alleen hier gelezen en omgezet naar een
+    // maandnummer; de datum zelf verlaat de browser niet.
+    const instroomdatum = l.querySelector(':scope > instroomdatum')?.textContent?.trim() || '';
+    const instroom = instroomRegel(instroomdatum, schooljaar);
+
     if (voornaam || achternaam) {
-      leerlingen.push({ voornaam, achternaam, groep });
+      leerlingen.push({ voornaam, achternaam, groep, ...instroom });
     }
   });
 
@@ -91,7 +117,9 @@ export async function renderImport(root, onKlaar) {
     <section class="kaart">
       <div class="privacy-note">
         🔒 Het bestand wordt <strong>volledig in je browser</strong> verwerkt.
-        Bij EDEX worden alleen schooljaar, voornaam, achternaam en groep gelezen; bij een
+        Bij EDEX worden alleen schooljaar, voornaam, achternaam, groep en instroomdatum gelezen.
+        Van de instroomdatum wordt alleen de maand bewaard waarin het kind gaat betalen;
+        de datum zelf verlaat je browser niet. Bij een
         betaal-export worden namen alleen lokaal gematcht en verlaat er geen naam je computer —
         er worden enkel bedragen per leerling opgeslagen.
       </div>
@@ -180,14 +208,14 @@ function toonResultaat(root, parse, onKlaar) {
         .sort((a, b) => a.voornaam.localeCompare(b.voornaam, 'nl'))
         .map(
           (l) => `
-          <tr><td>${escapeHtml(l.voornaam)}</td><td>${escapeHtml(l.achternaam)}</td></tr>`
+          <tr><td>${escapeHtml(l.voornaam)}</td><td>${escapeHtml(l.achternaam)}</td><td>${betaaltVanaf(l)}</td></tr>`
         )
         .join('');
       return `
         <div class="kaart">
           <h2>${escapeHtml(groep)} <span class="muted">· ${perGroep.get(groep).length}</span></h2>
           <table class="import-tabel">
-            <thead><tr><th>Voornaam</th><th>Achternaam</th></tr></thead>
+            <thead><tr><th>Voornaam</th><th>Achternaam</th><th>Betaalt vanaf</th></tr></thead>
             <tbody>${rijen}</tbody>
           </table>
         </div>`;
@@ -235,10 +263,12 @@ async function slaImportOp(parse, btn, status, onKlaar) {
     // 3. Bestaande leerlingen ontsleutelen voor ontdubbeling
     const bestaand = await getLeerlingen();
     const bestaandSet = new Set();
+    const bestaandOpSleutel = new Map();
     for (const b of bestaand) {
       try {
         const { v, a } = JSON.parse(await decryptText(b.enc_naam, b.iv));
         bestaandSet.add(sleutel(b.groep_id, v, a));
+        bestaandOpSleutel.set(sleutel(b.groep_id, v, a), b);
         b.naam = { v, a };
       } catch {
         /* onleesbaar record — overslaan */
@@ -247,8 +277,10 @@ async function slaImportOp(parse, btn, status, onKlaar) {
 
     // 4. Nieuwe leerlingen versleuteld opslaan
     const toevoegen = [];
+    const instroomBijwerken = []; // bestaande leerlingen zonder instroommaand
     let geenGroep = 0;
     let dubbel = 0;
+    let metInstroom = 0;
     for (const l of parse.leerlingen) {
       const gid = naamNaarId.get(l.groep.toLowerCase());
       if (!gid) {
@@ -258,17 +290,43 @@ async function slaImportOp(parse, btn, status, onKlaar) {
       const k = sleutel(gid, l.voornaam, l.achternaam);
       if (bestaandSet.has(k)) {
         dubbel++;
+        // Instroommaand alleen aanvullen als die nog leeg is: een eigen keuze
+        // op het groepsscherm wordt nooit overschreven.
+        const b = bestaandOpSleutel.get(k);
+        if (b && l.instroom_maand && !b.instroom_maand) {
+          const velden = { instroom_maand: l.instroom_maand };
+          const uit = b.uitgesloten_maanden || [];
+          if (l.uitgesloten_maand && !uit.includes(l.uitgesloten_maand)) {
+            velden.uitgesloten_maanden = [...uit, l.uitgesloten_maand].sort((x, y) => x - y);
+          }
+          instroomBijwerken.push({ id: b.id, velden });
+          b.instroom_maand = l.instroom_maand;
+        }
         continue;
       }
       bestaandSet.add(k);
       const enc = await encryptText(JSON.stringify({ v: l.voornaam, a: l.achternaam }));
-      toevoegen.push({ groep_id: gid, enc_naam: enc.ct, iv: enc.iv });
+      // Elke rij krijgt dezelfde velden: bij een bulk-insert vult supabase-js
+      // ontbrekende velden met null, en uitgesloten_maanden mag niet null zijn.
+      if (l.instroom_maand) metInstroom++;
+      toevoegen.push({
+        groep_id: gid,
+        enc_naam: enc.ct,
+        iv: enc.iv,
+        instroom_maand: l.instroom_maand || null,
+        uitgesloten_maanden: l.uitgesloten_maand ? [l.uitgesloten_maand] : [],
+      });
     }
 
     await insertLeerlingen(toevoegen);
+    for (const { id, velden } of instroomBijwerken) {
+      await updateLeerling(id, velden);
+    }
+    metInstroom += instroomBijwerken.length;
 
     const delen = [`Schooljaar ${schooljaar.naam}`, `${toevoegen.length} leerling(en) toegevoegd`];
     if (dubbel) delen.push(`${dubbel} al aanwezig`);
+    if (metInstroom) delen.push(`${metInstroom} met instroommaand`);
     if (geenGroep) delen.push(`${geenGroep} zonder groep overgeslagen`);
     status.className = 'msg success';
     status.textContent = delen.join(' · ');
@@ -416,6 +474,13 @@ function toonOntbrekend(status, lijst, naarOverzicht) {
       );
     }
   });
+}
+
+// Tekst voor de importpreview: vanaf welke maand de leerling betaalt.
+function betaaltVanaf(l) {
+  if (!l.instroom_maand) return '<span class="muted">begin schooljaar</span>';
+  if (l.uitgesloten_maand) return 'dit schooljaar niet (instroom juni/juli)';
+  return escapeHtml(MAANDEN[l.instroom_maand - 1]);
 }
 
 function sleutel(groepId, voornaam, achternaam) {
